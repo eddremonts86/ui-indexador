@@ -11,7 +11,9 @@
 #   bash schedule/install.sh --uninstall
 #
 # Env passed to the services: UI_INDEXER_OLLAMA (default http://localhost:11434), UI_INDEXER_PYTHON
-# (default .venv/bin/python). Linux: run the same three commands with systemd or cron.
+# (default .venv/bin/python), UI_INDEXER_SYNC_TO (optional host:/path; after each refresh the index is copied there,
+# e.g. UI_INDEXER_SYNC_TO=conductor:/data/coolify/ui-indexador/data bash schedule/install.sh).
+# Linux: run the same three commands with systemd or cron.
 
 set -euo pipefail
 
@@ -20,6 +22,7 @@ DOMAIN="gui/$(id -u)"
 AGENTS="$HOME/Library/LaunchAgents"
 PY="${UI_INDEXER_PYTHON:-$APP/.venv/bin/python}"
 OLLAMA="${UI_INDEXER_OLLAMA:-http://localhost:11434}"
+SYNC="${UI_INDEXER_SYNC_TO:-}"  # host:/path/to/data of a server to copy the index to after each refresh (optional)
 LABELS=(ui-indexador.api ui-indexador.mcp ui-indexador.refresh)
 
 log() { printf '[ui-indexador] %s\n' "$*"; }
@@ -44,6 +47,7 @@ plist() {  # label, then either "keepalive" or "daily", then the shell command
     <key>HOME</key><string>$HOME</string>
     <key>UI_INDEXER_OLLAMA</key><string>$OLLAMA</string>
     <key>UI_INDEXER_PYTHON</key><string>$PY</string>
+    <key>UI_INDEXER_SYNC_TO</key><string>$SYNC</string>
   </dict>
   $when
   <key>WorkingDirectory</key><string>$APP</string>
@@ -72,7 +76,7 @@ esac
 mkdir -p "$APP/logs" "$AGENTS"
 plist ui-indexador.api keepalive "exec \"$PY\" server.py" > "$AGENTS/ui-indexador.api.plist"
 plist ui-indexador.mcp keepalive "exec \"$PY\" mcp_server.py --http" > "$AGENTS/ui-indexador.mcp.plist"
-plist ui-indexador.refresh daily "log=\"$APP/logs/refresh-\$(date +%Y-%m-%d-%H%M%S).log\"; bash refresh.sh > \"\$log\" 2>&1 || osascript -e 'display notification \"refresh failed, see logs/\" with title \"ui-indexador\"'; find logs -name 'refresh-*.log' -mtime +14 -delete" > "$AGENTS/ui-indexador.refresh.plist"
+plist ui-indexador.refresh daily "log=\"$APP/logs/refresh-\$(date +%Y-%m-%d-%H%M%S).log\"; { bash refresh.sh && bash scripts/sync-server.sh; } > \"\$log\" 2>&1 || osascript -e 'display notification \"refresh failed, see logs/\" with title \"ui-indexador\"'; find logs -name 'refresh-*.log' -mtime +14 -delete" > "$AGENTS/ui-indexador.refresh.plist"
 
 for l in "${LABELS[@]}"; do
   plutil -lint "$AGENTS/$l.plist" >/dev/null
